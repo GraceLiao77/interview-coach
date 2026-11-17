@@ -62,6 +62,13 @@ resource "aws_cloudfront_distribution" "client_distribution" {
   viewer_certificate {
     cloudfront_default_certificate = true # 用 *.cloudfront.net 自带的免费证书
   }
+
+  #错误处理
+  custom_error_response {
+    error_code         = 403
+    response_code      = 200
+    response_page_path = "/index.html"
+  }
 }
 
 # 如果只改名 需要执行moved 模块,像数据库 migration 里的 RENAME COLUMN：不写的话，Prisma 会以为你删了一列、加了一列，数据就没了。
@@ -73,4 +80,29 @@ resource "aws_cloudfront_distribution" "client_distribution" {
 moved {
   from = aws_cloudfront_origin_access_control.client_bucket
   to   = aws_cloudfront_origin_access_control.client_distribution
+}
+
+data "aws_iam_policy_document" "client_bucket" {
+  statement {
+    effect    = "Allow"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.client_bucket.arn}/*"] # bucket 里的所有文件：bucket 的 ARN + "/*"
+
+    principals {
+      type        = "Service"
+      identifiers = ["cloudfront.amazonaws.com"] # CloudFront 服务的名字
+    }
+
+    # 
+    condition {
+      test     = "StringEquals"
+      variable = "AWS:SourceArn"
+      values   = [aws_cloudfront_distribution.client_distribution.arn] # 你的 distribution 的 ARN
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "client_bucket" {
+  bucket = aws_s3_bucket.client_bucket.id
+  policy = data.aws_iam_policy_document.client_bucket.json
 }

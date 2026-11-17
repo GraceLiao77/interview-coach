@@ -52,7 +52,12 @@ Mock interview platform for **non-native English-speaking engineers** job-huntin
   - [ ] 7a Docker: `env.ts` starts without a `.env` file (then drop the `cp` from CI); a server `Dockerfile`; run it locally with `docker run`
   - [ ] 7b Terraform basics + client on S3 + CloudFront; the client's API base URL comes from `VITE_API_URL` instead of `localhost:3009`
     - [x] Step 1: `terraform/client` creates the client's S3 bucket (`interview-coach-client-bucket-<account id>`, Sydney). Local state (`terraform.tfstate`, gitignored); the lock file is committed. A bucket can't be renamed, so changing its name is a `-/+` replace
-    - [ ] Step 2: bucket private (block public access) + CloudFront in front of it
+    - [x] Step 2: bucket private (`aws_s3_bucket_public_access_block`) + an OAC + a CloudFront distribution in front of it (`d1a877ysnr2yg3.cloudfront.net`, applied). The OAC was renamed after apply, so a `moved` block keeps it
+    - [x] Step 3: bucket policy (`aws_iam_policy_document` + `aws_s3_bucket_policy`): only `s3:GetObject` on `bucket-arn/*`, only for the CloudFront service, only when `AWS:SourceArn` is this distribution (no `ListBucket`, so a missing file is a 403, not a 404)
+    - [x] Step 4a: SPA routes: `custom_error_response` turns S3's 403 into `/index.html` with a 200 (a rewrite, not a redirect, so React Router still sees `/demo`). Site live at https://d1a877ysnr2yg3.cloudfront.net, `/demo` works
+    - [x] Step 4b: upload by hand: `cd client && npm run build && aws s3 cp dist s3://<bucket_name>/ --recursive` (bucket name from `terraform output bucket_name`)
+    - [ ] Step 4c: `aws s3 sync --delete` instead of `cp`, so old hashed files are removed; `index.html` with `Cache-Control: no-cache` (else browsers keep the old JS), hashed `assets/` cached long; invalidate CloudFront after upload
+    - [ ] Step 5: `VITE_API_URL` (login still calls `localhost:3009`; needs the backend on Cloud Run first)
     - AWS access (owner's Mac): new free-plan account with no root user; sign-in is an AWS Builder ID via Google + passkey. CLI is the official installer (not Homebrew: its Python broke `aws login`); `aws login` gives temporary credentials for `AccountFullAccessRole`; CLI default region `ap-southeast-2`. Re-run `aws login` on `ExpiredToken`
   - [ ] 7c Server on Cloud Run: Artifact Registry image, secrets in Secret Manager, CORS allows the CloudFront domain
   - [ ] 7d CI deploys on push to main. First move Terraform state from the local `terraform.tfstate` to a remote S3 backend with locking, because CI can't read state on the owner's laptop (and a lost laptop would mean Terraform forgets every resource)
