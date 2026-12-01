@@ -16,7 +16,7 @@ export function DemoPage() {
       <header className="interview-header demo-bar">
         <p className="demo-bar-text">
           <span className="demo-badge">Demo</span>
-          <span className="demo-bar-long">A recorded interview with real AI feedback.</span>
+          <span className="demo-bar-long">A recorded interview with real AI feedback!</span>
         </p>
         <Link to="/login" className="demo-bar-cta">
           Sign in to practise →
