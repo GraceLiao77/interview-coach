@@ -15,7 +15,7 @@ Mock interview platform for **non-native English-speaking engineers** job-huntin
 ## Conventions
 
 - All API request/response types live in `shared/types.ts`, imported as `@shared/types` (tsconfig `paths` on server; Vite `resolve.alias` + `fs.allow` on client)
-- Server env: `server/.env` (gitignored) — `DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET`, `PORT`. Loaded via `process.loadEnvFile()` in `src/env.ts` (must stay the first import in `index.ts`)
+- Server env: `server/.env` (gitignored) — `DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET`, `PORT`. Loaded via `process.loadEnvFile()` in `src/env.ts` only if the file exists (Docker, Cloud Run and CI have no `.env`; the platform sets the env vars). `env.ts` must stay the first import in `index.ts`
 - Zod validation on every route input; error responses are `{ error: string }` (`ApiError`)
 - Session queries always scoped by `userId` (ownership check + lookup in one query)
 - Login/register share one generic 401 message — never reveal whether an email exists
@@ -48,8 +48,9 @@ Mock interview platform for **non-native English-speaking engineers** job-huntin
   - Deferred to step 7: the Anthropic Console monthly spend limit (owner's call: the app only runs locally for now, so only the owner can reach the AI routes)
   - Later: Vitest + TDD on the client (start with a pure `filterQuestions` function); fix the login timing attack (dummy bcrypt hash when the email doesn't exist); `@@index([questionId, createdAt])` on Answer, checked with EXPLAIN ANALYZE
 - [ ] 7. Deploy (ADR 0004): Terraform for S3 + CloudFront (client) and Cloud Run (server); GitHub Actions CI runs both typechecks and the mock eval on every push
-  - [x] CI (`.github/workflows/ci.yml`, on push to main): client lint + `npm run build` (tsc -b + vite build); server `prisma generate` + `tsc --noEmit` + mock eval. Fake keys only; `cp .env.example .env` because `env.ts` requires the file (fix that in 7a, since Cloud Run has no .env either)
-  - [ ] 7a Docker: `env.ts` starts without a `.env` file (then drop the `cp` from CI); a server `Dockerfile`; run it locally with `docker run`
+  - [x] CI (`.github/workflows/ci.yml`, on push to main): client lint + `npm run build` (tsc -b + vite build); server `prisma generate` + `tsc --noEmit` + mock eval. Fake keys only, set in the job's `env:`, the same way Cloud Run will inject real ones
+  - [ ] 7a Docker: a server `Dockerfile`; run it locally with `docker run --env-file .env` (the `.env` stays on the laptop, never in the image)
+    - [x] `env.ts` starts without a `.env` file (`existsSync` first); a missing variable still fails with a message for both places; CI no longer copies `.env.example`
   - [ ] 7b Terraform basics + client on S3 + CloudFront; the client's API base URL comes from `VITE_API_URL` instead of `localhost:3009`
     - [x] Step 1: `terraform/client` creates the client's S3 bucket (`interview-coach-client-bucket-<account id>`, Sydney). Local state (`terraform.tfstate`, gitignored); the lock file is committed. A bucket can't be renamed, so changing its name is a `-/+` replace
     - [x] Step 2: bucket private (`aws_s3_bucket_public_access_block`) + an OAC + a CloudFront distribution in front of it (`d1a877ysnr2yg3.cloudfront.net`, applied). The OAC was renamed after apply, so a `moved` block keeps it

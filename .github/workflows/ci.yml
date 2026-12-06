@@ -56,10 +56,6 @@ jobs:
           cache-dependency-path: server/package-lock.json
       - name: Install dependencies
         run: npm ci
-      # env.ts calls process.loadEnvFile(), which throws if there is no .env file.
-      # The env values above win over the empty ones copied from the example.
-      - name: Create .env from the example
-        run: cp .env.example .env
       # @prisma/client's types are generated from schema.prisma; this reads the file and needs no database
       - name: Generate Prisma client
         run: npx prisma generate

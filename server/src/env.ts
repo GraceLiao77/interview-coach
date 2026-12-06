@@ -1,11 +1,15 @@
+import { existsSync } from 'node:fs';
 // Loads .env and validates required variables once, at startup.
 // Import this module first in index.ts so env vars exist before anything reads them.
-process.loadEnvFile();
+const ENV_FILE = '.env';
+if (existsSync(ENV_FILE)) {
+  process.loadEnvFile(ENV_FILE);
+}
 
 function required(name: string): string {
   const value = process.env[name];
   if (!value) {
-    throw new Error(`Missing required env var: ${name} (check server/.env)`);
+    throw new Error(`Missing required env var: ${name} (locally: add it to server/.env; on Cloud Run: set it as an environment variable or secret)`);
   }
   return value;
 }
