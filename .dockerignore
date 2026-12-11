@@ -1,0 +1,10 @@
+**/node_modules/
+# Secrets / env — ignore all env files except the committed template
+**/.env
+**/.env.*
+**/client
+**/.git
+**/docs
+**/terraform
+!.env.example
+**/interview

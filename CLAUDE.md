@@ -49,7 +49,11 @@ Mock interview platform for **non-native English-speaking engineers** job-huntin
   - Later: Vitest + TDD on the client (start with a pure `filterQuestions` function); fix the login timing attack (dummy bcrypt hash when the email doesn't exist); `@@index([questionId, createdAt])` on Answer, checked with EXPLAIN ANALYZE
 - [ ] 7. Deploy (ADR 0004): Terraform for S3 + CloudFront (client) and Cloud Run (server); GitHub Actions CI runs both typechecks and the mock eval on every push
   - [x] CI (`.github/workflows/ci.yml`, on push to main): client lint + `npm run build` (tsc -b + vite build); server `prisma generate` + `tsc --noEmit` + mock eval. Fake keys only, set in the job's `env:`, the same way Cloud Run will inject real ones
-  - [ ] 7a Docker: a server `Dockerfile`; run it locally with `docker run --env-file .env` (the `.env` stays on the laptop, never in the image)
+  - [x] 7a Docker: a server `Dockerfile` (build context is the repo root, because the image needs `shared/`). The `.env` stays on the laptop, never in the image. From the repo root:
+    - Build: `docker build -f server/Dockerfile -t interview-coach-server .` (the image is a snapshot: rebuild and rerun after a code change)
+    - Run: `docker run --rm --env-file server/.env -p 3009:3009 interview-coach-server`. Values in `.env` must not be quoted: Node strips quotes, `--env-file` doesn't. Stop `npm run dev` first (same port)
+    - `node:22-slim` has no OpenSSL, which Prisma needs to reach the database, so the Dockerfile installs it. Test a login, not only `/api/health`, which never touches the database
+    - The image builds for the Mac's arm64; Cloud Run needs `linux/amd64` (7c)
     - [x] `env.ts` starts without a `.env` file (`existsSync` first); a missing variable still fails with a message for both places; CI no longer copies `.env.example`
   - [ ] 7b Terraform basics + client on S3 + CloudFront; the client's API base URL comes from `VITE_API_URL` instead of `localhost:3009`
     - [x] Step 1: `terraform/client` creates the client's S3 bucket (`interview-coach-client-bucket-<account id>`, Sydney). Local state (`terraform.tfstate`, gitignored); the lock file is committed. A bucket can't be renamed, so changing its name is a `-/+` replace
@@ -65,7 +69,7 @@ Mock interview platform for **non-native English-speaking engineers** job-huntin
       - Bucket and distribution id: `terraform output bucket_name` / `distribution_id`. Check a deploy with `curl -sI <url> | grep -iE "x-cache|cache-control"` and `aws s3api head-object --bucket <bucket> --key index.html`; check the page in a private window, since the browser has its own cache
     - [ ] Step 5: `VITE_API_URL` (login still calls `localhost:3009`; needs the backend on Cloud Run first)
     - AWS access (owner's Mac): new free-plan account with no root user; sign-in is an AWS Builder ID via Google + passkey. CLI is the official installer (not Homebrew: its Python broke `aws login`); `aws login` gives temporary credentials for `AccountFullAccessRole`; CLI default region `ap-southeast-2`. Re-run `aws login` on `ExpiredToken`
-  - [ ] 7c Server on Cloud Run: Artifact Registry image, secrets in Secret Manager, CORS allows the CloudFront domain
+  - [ ] 7c Server on Cloud Run: Artifact Registry image, secrets in Secret Manager, CORS allows the CloudFront domain (the origin is hardcoded to `localhost:5174` in `index.ts`; move it to an environment variable)
   - [ ] 7d CI deploys on push to main. First move Terraform state from the local `terraform.tfstate` to a remote S3 backend with locking, because CI can't read state on the owner's laptop (and a lost laptop would mean Terraform forgets every resource)
   - [ ] Before the first public deploy: set the Anthropic Console monthly spend limit (deferred from step 6)
   - Optional later: deploy the same image to AWS ECS Fargate with Terraform, then `destroy` (learn ECS for a few dollars)
