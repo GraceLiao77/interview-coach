@@ -5,7 +5,7 @@ Mock interview platform for **non-native English-speaking engineers** job-huntin
 ## Tech stack (FIXED — do not change)
 
 - **Client**: React + Vite + TypeScript (`client/`), deploys to **AWS** (S3 + CloudFront)
-- **Server**: Express 5 + TypeScript, NOT Next.js (`server/`), runs with `tsx`, deploys as a Docker container to **Google Cloud Run** (Tokyo `asia-northeast1`, next to the Supabase DB in `ap-northeast-1`; max 1 instance; ADR 0004 — App Runner closed to new customers)
+- **Server**: Express 5 + TypeScript, NOT Next.js (`server/`), runs with `tsx`, deploys as a Docker container image (ECR) to **AWS Lambda** with the Lambda Web Adapter, in Sydney `ap-southeast-2` (the account can only use Lambda there; the Supabase DB stays in Tokyo `ap-northeast-1`, about 0.1 s per query, accepted), reserved concurrency 1, served under `/api/*` on the client's CloudFront (ADR 0005, which replaces ADR 0004's Cloud Run)
 - **DB**: PostgreSQL on Supabase + Prisma 6 (`server/prisma/schema.prisma`); pooled `DATABASE_URL` (6543, pgbouncer) + `DIRECT_URL` (5432) for migrations
 - **Auth**: JWT (`jsonwebtoken`, 7d expiry) + bcryptjs; `requireAuth` middleware sets `req.userId`
 - **AI**: Claude API (analysis/questions/evaluation — output MUST be strict JSON, no markdown fences); **Groq-hosted** Whisper `whisper-large-v3-turbo` (authoritative transcription). Two independent mock flags: `MOCK_AI` (Claude) and `MOCK_TRANSCRIPTION` (Groq)
@@ -15,7 +15,7 @@ Mock interview platform for **non-native English-speaking engineers** job-huntin
 ## Conventions
 
 - All API request/response types live in `shared/types.ts`, imported as `@shared/types` (tsconfig `paths` on server; Vite `resolve.alias` + `fs.allow` on client)
-- Server env: `server/.env` (gitignored) — `DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET`, `PORT`. Loaded via `process.loadEnvFile()` in `src/env.ts` only if the file exists (Docker, Cloud Run and CI have no `.env`; the platform sets the env vars). `env.ts` must stay the first import in `index.ts`
+- Server env: `server/.env` (gitignored) — `DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET`, `PORT`. Loaded via `process.loadEnvFile()` in `src/env.ts` only if the file exists (Docker, Lambda and CI have no `.env`; the platform sets the env vars). `env.ts` must stay the first import in `index.ts`
 - Zod validation on every route input; error responses are `{ error: string }` (`ApiError`)
 - Session queries always scoped by `userId` (ownership check + lookup in one query)
 - Login/register share one generic 401 message — never reveal whether an email exists
@@ -47,13 +47,13 @@ Mock interview platform for **non-native English-speaking engineers** job-huntin
   - [x] Create Interview: job description required (button disabled while empty; server Zod rejects a blank one) and no double submit (button disabled and shows "Creating…" while the request is in flight); Delete likewise (`deletingId` disables only that card's button and shows "Deleting…")
   - Deferred to step 7: the Anthropic Console monthly spend limit (owner's call: the app only runs locally for now, so only the owner can reach the AI routes)
   - Later: Vitest + TDD on the client (start with a pure `filterQuestions` function); fix the login timing attack (dummy bcrypt hash when the email doesn't exist); `@@index([questionId, createdAt])` on Answer, checked with EXPLAIN ANALYZE
-- [ ] 7. Deploy (ADR 0004): Terraform for S3 + CloudFront (client) and Cloud Run (server); GitHub Actions CI runs both typechecks and the mock eval on every push
-  - [x] CI (`.github/workflows/ci.yml`, on push to main): client lint + `npm run build` (tsc -b + vite build); server `prisma generate` + `tsc --noEmit` + mock eval. Fake keys only, set in the job's `env:`, the same way Cloud Run will inject real ones
+- [ ] 7. Deploy (ADR 0005): Terraform for S3 + CloudFront (client) and Lambda (server); GitHub Actions CI runs both typechecks and the mock eval on every push
+  - [x] CI (`.github/workflows/ci.yml`, on push to main): client lint + `npm run build` (tsc -b + vite build); server `prisma generate` + `tsc --noEmit` + mock eval. Fake keys only, set in the job's `env:`, the same way Lambda will get real ones
   - [x] 7a Docker: a server `Dockerfile` (build context is the repo root, because the image needs `shared/`). The `.env` stays on the laptop, never in the image. From the repo root:
     - Build: `docker build -f server/Dockerfile -t interview-coach-server .` (the image is a snapshot: rebuild and rerun after a code change)
     - Run: `docker run --rm --env-file server/.env -p 3009:3009 interview-coach-server`. Values in `.env` must not be quoted: Node strips quotes, `--env-file` doesn't. Stop `npm run dev` first (same port)
     - `node:22-slim` has no OpenSSL, which Prisma needs to reach the database, so the Dockerfile installs it. Test a login, not only `/api/health`, which never touches the database
-    - The image builds for the Mac's arm64; Cloud Run needs `linux/amd64` (7c)
+    - The image builds for the Mac's arm64, which Lambda supports (set the function's architecture to `arm64`)
     - [x] `env.ts` starts without a `.env` file (`existsSync` first); a missing variable still fails with a message for both places; CI no longer copies `.env.example`
   - [ ] 7b Terraform basics + client on S3 + CloudFront; the client's API base URL comes from `VITE_API_URL` instead of `localhost:3009`
     - [x] Step 1: `terraform/client` creates the client's S3 bucket (`interview-coach-client-bucket-<account id>`, Sydney). Local state (`terraform.tfstate`, gitignored); the lock file is committed. A bucket can't be renamed, so changing its name is a `-/+` replace
@@ -67,9 +67,11 @@ Mock interview platform for **non-native English-speaking engineers** job-huntin
       3. `aws s3 cp dist/index.html s3://<bucket>/ --cache-control 'no-cache'`: `index.html` keeps its name, so browsers must check for a new one every time. Uploaded after the assets, so it never points at a JS file that isn't there yet
       4. `aws cloudfront create-invalidation --distribution-id <id> --paths '/*'`: CloudFront caches per URL (`/`, `/index.html` and `/demo` are separate entries), so `/*`, not just `/index.html`. The first 1000 paths a month are free. Quoted, or the shell expands `/*` to the root folder
       - Bucket and distribution id: `terraform output bucket_name` / `distribution_id`. Check a deploy with `curl -sI <url> | grep -iE "x-cache|cache-control"` and `aws s3api head-object --bucket <bucket> --key index.html`; check the page in a private window, since the browser has its own cache
-    - [ ] Step 5: `VITE_API_URL` (login still calls `localhost:3009`; needs the backend on Cloud Run first)
+    - [ ] Step 5: `VITE_API_URL` (login still calls `localhost:3009`; needs the backend on Lambda first. Same CloudFront domain, so it can be empty in production)
     - AWS access (owner's Mac): new free-plan account with no root user; sign-in is an AWS Builder ID via Google + passkey. CLI is the official installer (not Homebrew: its Python broke `aws login`); `aws login` gives temporary credentials for `AccountFullAccessRole`; CLI default region `ap-southeast-2`. Re-run `aws login` on `ExpiredToken`
-  - [ ] 7c Server on Cloud Run: Artifact Registry image, secrets in Secret Manager, CORS allows the CloudFront domain (the origin is hardcoded to `localhost:5174` in `index.ts`; move it to an environment variable)
+  - [ ] 7c Server on Lambda in Sydney (ADR 0005): ECR repository → push the image → Lambda function (container image, `arm64`, Lambda Web Adapter, reserved concurrency 1) → function URL → CloudFront `/api/*` behaviour. Scoring measured locally with real calls: 18.5–19.5 s for a 70-word answer, 29.2 s for a 330-word one, so the `/api/*` behaviour needs an origin response timeout of 60 s (the default is 30 s, 60 is the most without a quota increase). Check first: how the function URL is protected, where secrets live (SSM Parameter Store `SecureString` is free)
+    - [x] `CLIENT_ORIGIN` env var replaces the hardcoded CORS origin (`required`, so a missing value fails at startup, not in the browser). Only matters locally once the API shares the CloudFront domain
+    - [ ] Answer length limit: a real 1 min 55 s answer is 1.78 MB (about 124 kbit/s); Lambda's request limit is about 6 MB, maybe base64-encoded, so stop recording at about 4 minutes and lower multer's 25 MB limit to match
   - [ ] 7d CI deploys on push to main. First move Terraform state from the local `terraform.tfstate` to a remote S3 backend with locking, because CI can't read state on the owner's laptop (and a lost laptop would mean Terraform forgets every resource)
   - [ ] Before the first public deploy: set the Anthropic Console monthly spend limit (deferred from step 6)
   - Optional later: deploy the same image to AWS ECS Fargate with Terraform, then `destroy` (learn ECS for a few dollars)

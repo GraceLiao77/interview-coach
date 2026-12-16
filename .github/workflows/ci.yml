@@ -47,6 +47,7 @@ jobs:
       GROQ_API_KEY: ci-not-a-key
       MOCK_AI: 'true'
       MOCK_TRANSCRIPTION: 'true'
+      CLIENT_ORIGIN: http://localhost:5174
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

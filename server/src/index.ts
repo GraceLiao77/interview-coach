@@ -11,8 +11,10 @@ import multer from 'multer';
 
 const app = express();
 
-// The Vite dev server runs on 5174; without this, the browser blocks cross-origin fetches.
-app.use(cors({ origin: 'http://localhost:5174' }));
+// allow requests from the client origin
+// this is necessary because the client is running on a different port than the server
+// and the browser blocks cross-origin fetches
+app.use(cors({ origin: env.clientOrigin }));
 app.use(express.json());
 
 app.get('/api/health', (_req, res) => {
